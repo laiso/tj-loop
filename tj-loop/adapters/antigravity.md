@@ -6,16 +6,16 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
 
 ### A: ACP (the supervisor hosts the watched session)
 
-- Watched session: an Antigravity session inside a persistent `agy acp` child process spawned and kept alive by the supervisor's host process for the duration of the task. Headless: no terminal, no screen.
-- Supervisor: a persistent host process or agent driving that host over ACP (LF-delimited JSON-RPC 2.0 over stdio).
+- Watched session: an external, independent Antigravity session inside a persistent `agy acp` child process spawned and kept alive by the supervisor's host process for the duration of the task (not an internal subagent — internal subagents are out of scope). Headless: no terminal, no screen.
+- Supervisor: a persistent host process or agent driving that host over ACP (LF-delimited JSON-RPC 2.0 over stdio); does no task work itself and acts as the sole human-facing interface.
 - Terminal multiplexer: not required.
 - Sign-in: the `agy acp` process must run where the user's Antigravity sign-in is reachable — inside the user's desktop session. From a bare SSH shell, `session/new` fails with "Authentication required"; run `agy acp --login` once in that context first, or start the supervisor inside the desktop session.
 
 ### B: interactive TUI session in a terminal multiplexer
 
-- Watched session: an interactive `agy` session (worker or orchestrator, started by the human or an agent) in a terminal pane (a multiplexer such as `tmux`, `Herdr`, or `Orca`).
-- Supervisor: any agent that can read the pane and send text to it.
-- Terminal multiplexer: required (e.g. `tmux`, `Herdr`, `Orca`) — the pane is the read/write channel. ACP cannot attach to an interactive session, and a session started by hand cannot be taken over by Arrangement A.
+- Watched session: an external, independent interactive `agy` session (a worker, or an orchestrator acting as parent of parallel workers) running in a terminal pane (a multiplexer such as `tmux`, `Herdr`, or `Orca`).
+- Supervisor: any external agent that can read the pane and send text to it; the human talks only to the supervisor.
+- Terminal multiplexer: required (e.g. `tmux`, `Herdr`, `Orca`) — the pane is the inter-session read/write channel. ACP cannot attach to an interactive session, and an already-running interactive session cannot be taken over by Arrangement A.
 
 ## Mechanics
 
@@ -30,13 +30,13 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
 - Read: `session/update` notifications stream the watched session's reply text, each tool call and its result, token usage, and the session title, read together with `progress.md` and `supervisor-log.md`.
 - Hung in-flight `session/prompt`: if a previous `session/prompt` has not returned and neither `session/update` nor `progress.md` advances across two consecutive wake-ups (`Stalled`), send `session/cancel` first to unblock the hung turn, then send one resume `session/prompt` (if cancel fails, escalate to `Needs judgment`).
 - Permission requests (`session/request_permission`): this is a server-to-client JSON-RPC request while `session/prompt` is in flight. If the requested action is within permissions explicitly delegated to the supervisor, answer with a JSON-RPC response selecting an allowed option (`{"jsonrpc":"2.0","id":<reqId>,"result":{"outcome":{"outcome":"selected","optionId":"<allowOptionId>"}}}`) and log `Approved` (per `SKILL.md`). If outside delegated permissions (or when unsure), do **not** reply to `session/request_permission` (leave the request pending — do not auto-approve or reject it) — escalate immediately to `Needs judgment`.
-- Periodic wake-up (heartbeat): a timer loop in the host process keeping `agy acp` alive (or an external scheduler talking to that persistent host).
+- Periodic wake-up (heartbeat): configured and removed by the supervisor — a timer loop in the host process keeping `agy acp` alive (or an external scheduler talking to that persistent host).
 
 ### B: interactive session
 
 - Read: read the pane's visible output (e.g. `herdr pane read <pane>` or `tmux capture-pane -p -t <pane>`) together with `progress.md` and `supervisor-log.md`.
 - Write: read the pane first to confirm the input line is empty (if non-empty, do not clear or send — escalate to `Needs judgment` per `SKILL.md`) and check whether `agy` is showing an approval or selection menu. Because key input cannot be declined by the watched session, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor** (logged as `Approved`); otherwise escalate immediately to `Needs judgment`. Send text to the pane, then Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
-- Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron).
+- Periodic wake-up: configured and removed by the supervisor (using its built-in scheduler or an external scheduler such as UNIX cron).
 
 ## Stopping and handoff
 

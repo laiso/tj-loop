@@ -6,17 +6,17 @@ Status: Arrangement A verified end-to-end on Claude Code 2.1.328 (2026-11-19). A
 
 ### A: native session messaging (Claude Code supervisor)
 
-- Worker: a Claude Code session (background).
-- Supervisor: another Claude Code session. The write path (`SendMessage`) exists only inside a session, so the supervisor cannot be a plain script.
+- Worker: an external, independent Claude Code session launched in the background (`claude --bg`). Internal subagents spawned inside a single Claude Code session are out of scope for tj-loop.
+- Supervisor: another Claude Code session — the sole human-facing interface, which does no task work itself. The write path (`SendMessage`) exists only inside a session, so the supervisor cannot be a plain script.
 - Terminal multiplexer: not required.
 
 ### B: interactive TUI session in a terminal multiplexer (external supervisor)
 
-Use when the watched session (a worker, or an orchestrator driving other workers) is an interactive `claude` TUI session watched by an external supervisor such as Muse or a cron-driven agent.
+Use when the watched session (a worker, or an orchestrator acting as parent of parallel workers — distributing tasks and integrating results) is an external, independent interactive `claude` TUI session watched from outside by a supervisor such as Muse or a cron-driven agent.
 
 - Watched session: an interactive `claude` session running in a terminal multiplexer pane (`tmux`, `Herdr`, `Orca`).
-- Supervisor: any external agent that can read the pane and send text to it.
-- Terminal multiplexer: required — the pane is the read/write channel.
+- Supervisor: any external agent that can read the pane and send text to it; the human talks only to the supervisor.
+- Terminal multiplexer: required — the pane is the inter-session read/write channel.
 
 ## Mechanics
 
@@ -30,13 +30,13 @@ Use when the watched session (a worker, or an orchestrator driving other workers
 - Write: the in-session `SendMessage` tool, targeting the worker by the session name / agent ID noted at launch. There is no CLI command for sending into a running session, so this arrangement runs inside the supervisor session.
 - Delivery is not immediate: an instruction is read when the worker's current tool call returns, so a long call delays delivery by that call's length. After sending an instruction, do not re-judge immediately within the same wake-up turn — wait until the next periodic wake-up tick to judge whether it landed.
 - An instruction arrives as a request, not a command: the worker checks it against its own permissions and may decline it. A decline is handled by the common rules (`Needs judgment`). Likewise, because `SendMessage` only lands after a tool call returns and cannot approve a blocking permission prompt on a background worker, any blocking permission prompt (when `--dangerously-skip-permissions` or pre-configured allow rules are not in effect) cannot be approved by the supervisor and must be escalated immediately to `Needs judgment`.
-- Periodic wake-up (heartbeat): register `/loop <interval> <prompt>` (or invoke the in-session `CronCreate` tool directly) with a prompt that applies the common rules in `SKILL.md` and emits the 3-part status report (`delta` / `blocker` / `next`) on every tick. Record the 8-character cron job ID (visible via `CronList`) on line 1 of `supervisor-log.md`. To remove the periodic wake-up autonomously from inside a wake-up turn, call `CronDelete` with that job ID (reading line 1 of `supervisor-log.md` or calling `CronList` if needed).
+- Periodic wake-up (heartbeat): setting up and removing the schedule is the supervisor's job. Register `/loop <interval> <prompt>` (or invoke the in-session `CronCreate` tool directly) with a prompt that applies the common rules in `SKILL.md` and emits the 3-part status report (`delta` / `blocker` / `next`) on every tick. Record the 8-character cron job ID (visible via `CronList`) on line 1 of `supervisor-log.md`. To remove the periodic wake-up autonomously from inside a wake-up turn, call `CronDelete` with that job ID (reading line 1 of `supervisor-log.md` or calling `CronList` if needed).
 
 ### B: interactive TUI session (terminal route)
 
 - Read: read the pane's visible output (e.g. `herdr pane read <pane>` or `tmux capture-pane -p -t <pane>`) together with `progress.md` and `supervisor-log.md`.
 - Write: read the pane first to confirm the input line is empty (if non-empty, do not clear or send — escalate to `Needs judgment` per `SKILL.md`) and check whether Claude Code is showing a prompt or an approval/selection menu. Because key input cannot be declined by the watched session, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor** (logged as `Approved`); otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
-- Periodic wake-up: supplied by the external supervisor's scheduler (e.g. Muse built-in cron or UNIX cron).
+- Periodic wake-up: configured and removed by the external supervisor (e.g. Muse built-in cron or UNIX cron).
 
 ## Stopping and handoff
 

@@ -4,8 +4,8 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
 
 ## Arrangement
 
-- Watched session: an OpenCode session (worker or orchestrator) served by `opencode serve`. To share the same session with a human-facing TUI on OpenCode 2.x, start the server explicitly with `opencode serve` and connect the TUI with `opencode --server http://127.0.0.1:4096` (or use `opencode service` with `opencode api`).
-- Supervisor: any agent that can make HTTP calls on a periodic wake-up (heartbeat), preferring its built-in scheduler when available, otherwise an external scheduler such as UNIX cron.
+- Watched session: an external, independent OpenCode session (worker or orchestrator) served by `opencode serve` (internal subagents are out of scope). To keep the session inspectable via a TUI client on handoff on OpenCode 2.x, start the server explicitly with `opencode serve` (a TUI can connect with `opencode --server http://127.0.0.1:4096`, or use `opencode service` with `opencode api`).
+- Supervisor: any external agent that can make HTTP calls on a periodic wake-up (heartbeat); the human talks only to the supervisor, and the supervisor sets up and removes the schedule (preferring its built-in scheduler when available, otherwise an external scheduler such as UNIX cron).
 - Terminal multiplexer: not required.
 
 ## Mechanics
@@ -13,7 +13,7 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
 - Run (or reuse) `opencode serve` (default port `4096`).
 - The API differs between OpenCode 1.x and 2.x. Check the version of the binary serving the watched session (`opencode --version` on that host) before choosing endpoints.
 - Create or locate session:
-  - To attach to an existing human-started session, list sessions (`GET /api/session` on 2.x; `GET /session` on 1.x) to get `{sessionID}`.
+  - To attach to an already-running session, list sessions (`GET /api/session` on 2.x; `GET /session` on 1.x) to get `{sessionID}`.
   - When the supervisor starts a fresh `opencode serve` with no existing session, create one first (`POST /api/session` on 2.x; `POST /session` on 1.x) and send the initial task using the Write endpoint below.
 - Read (together with `progress.md` and `supervisor-log.md`):
   - **2.x**: `GET /api/session` (list sessions), `GET /api/session/active` (active/running state), and `GET /api/session/{sessionID}/message` (message timeline, latest output, and pending approval/input prompts); or the SDK (`@opencode/client`: `client.session.*`, `client.event.subscribe()`).
@@ -31,7 +31,7 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
   - **1.x**: `POST /session/{sessionID}/prompt_async` (returns `204 No Content` immediately; check the HTTP status directly).
 - Pending approval prompts (`Approved` not supported over HTTP): this adapter does not send runtime approval responses over HTTP; pre-configure any permissions meant to run autonomously in OpenCode's server/session settings. If the message timeline (`GET /api/session/{sessionID}/message` on 2.x or `GET /session/{sessionID}/message` on 1.x) shows a pending permission/approval prompt, do **not** send `/prompt` or `/prompt_async` — escalate immediately to `Needs judgment` and leave `opencode serve` running so the human can approve in the TUI client.
 - Authentication: if the server requires authentication, send the credentials it was started with on every request. A rejected request (`401`) means the session is `Unreachable` (apply the `Unreachable` common rule in `SKILL.md`).
-- Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron); the supervisor is just an HTTP client. (OpenCode 2 also has an internal `/goal` and `/schedule`; neither is required on the watched session side.)
+- Periodic wake-up: configured and removed by the supervisor (using its built-in scheduler or an external scheduler such as UNIX cron); the supervisor is just an HTTP client. (OpenCode 2 also has an internal `/goal` and `/schedule`; unlike `/goal`, the tj-loop supervisor does no task work itself and watches an external independent session from outside — neither `/goal` nor `/schedule` is required on the watched session side.)
 
 ## Stopping and handoff
 

@@ -6,27 +6,27 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
 
 ### A: app-server (native read/write)
 
-- Watched session: a Codex session (thread — worker or orchestrator) hosted on `codex app-server`.
-- Supervisor: any agent that can speak LF-delimited JSON-RPC 2.0 to the app-server on a periodic wake-up (heartbeat), preferring its built-in scheduler when available, otherwise an external scheduler such as UNIX cron.
+- Watched session: an external, independent Codex session (thread — worker or orchestrator) hosted on `codex app-server` (internal subagents are out of scope).
+- Supervisor: any agent that can speak LF-delimited JSON-RPC 2.0 to the app-server on a periodic wake-up (heartbeat); the human talks only to the supervisor, and the supervisor sets up and removes the schedule (preferring its built-in scheduler when available, otherwise an external scheduler such as UNIX cron).
 - Terminal multiplexer: not required.
-- Transport note: use a **socket listener** (e.g. `codex app-server --listen unix:///tmp/codex.sock`) whenever the supervisor connects per wake-up or a human attaches via `codex --remote <addr>`. The `stdio` transport has no socket address and is only usable by a persistent host process that owns the child process.
+- Transport note: use a **socket listener** (e.g. `codex app-server --listen unix:///tmp/codex.sock`) whenever the supervisor connects per wake-up or needs the session to remain inspectable via `codex --remote <addr>` on handoff. The `stdio` transport has no socket address and is only usable by a persistent host process that owns the child process.
 
 ### B: plain TUI session in a terminal multiplexer (terminal route)
 
-- Watched session: a standalone interactive `codex` TUI session (worker or orchestrator, started by the human or an agent) that no app-server hosts.
-- Supervisor: any agent that can read the rollout file and terminal pane and send key input on a periodic wake-up.
-- Terminal multiplexer: required (`tmux`, `Herdr`, or `Orca`).
-- Note: both arrangements also work on top of a watched session running Codex's own `/goal`; the judgment stays outside either way.
+- Watched session: a standalone, independent interactive `codex` TUI session (a worker, or an orchestrator acting as parent of parallel workers) that no app-server hosts.
+- Supervisor: any external agent that can read the rollout file and terminal pane and send key input on a periodic wake-up; the human talks only to the supervisor.
+- Terminal multiplexer: required (`tmux`, `Herdr`, or `Orca`) — the pane is the inter-session read/write channel.
+- Note: both arrangements also work on top of a watched session running Codex's own `/goal`; unlike `/goal` (which loops inside the same session doing the work), the tj-loop supervisor does no task work itself and judges from outside.
 
 ## Mechanics
 
 ### A: app-server (native read/write)
 
-- Start or reuse `codex app-server --listen unix:///tmp/codex.sock` (WebSocket transport is documented as experimental). A human-facing TUI can attach to the same server with `codex --remote unix:///tmp/codex.sock`, so the human and the supervisor share the watched session.
+- Start or reuse `codex app-server --listen unix:///tmp/codex.sock` (WebSocket transport is documented as experimental). A TUI client can attach to the same server with `codex --remote unix:///tmp/codex.sock` if inspection is needed on handoff.
 - Connect per wake-up and speak LF-delimited JSON-RPC 2.0 over the socket (`turn/start` returns once accepted and the server continues running the turn after the per-wake-up socket client disconnects):
   - Initialize (new connection / newly started server): `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"tj-loop","version":"1.1.0"}}}`
   - Start a new thread (when the supervisor launches a fresh task on its own server): `{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"<workdir>"}}` → returns `threadId`, then send the initial task with `turn/start`.
-  - List existing threads (when attaching to a human-started session): `{"jsonrpc":"2.0","id":3,"method":"thread/list","params":{}}`
+  - List existing threads (when attaching to an already-running session): `{"jsonrpc":"2.0","id":3,"method":"thread/list","params":{}}`
   - Read a thread with turn history (required to inspect recent output and obtain the active `<turnId>`): `{"jsonrpc":"2.0","id":4,"method":"thread/read","params":{"threadId":"<threadId>","includeTurns":true}}`
   - Resume/reload an unloaded (`notLoaded`) thread: `{"jsonrpc":"2.0","id":5,"method":"thread/resume","params":{"threadId":"<threadId>"}}`
   - Start a turn (initial task or resume on an `idle` thread): `{"jsonrpc":"2.0","id":6,"method":"turn/start","params":{"threadId":"<threadId>","input":[{"type":"text","text":"<instruction>"}]}}`
@@ -38,13 +38,13 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
   - `active` (no `waitingOnApproval` / `waitingOnUserInput`, stalled with no output or `progress.md` change across two consecutive wake-ups): send one `turn/steer` nudge (with `expectedTurnId`), or `turn/interrupt` (with `turnId`) followed by `turn/start` if the turn is hung.
   - `systemError`: blocked on error — send one `turn/start` resume instruction; if the error persists or `turn/start` fails, escalate to `Needs judgment`.
   - `notLoaded`: cannot `turn/start` directly on an unloaded thread; call `thread/resume` first to reload the thread, then inspect/resume (if `thread/resume` fails, escalate to `Needs judgment` / `Unreachable`).
-- Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron) waking the supervisor.
+- Periodic wake-up: configured and removed by the supervisor (using its built-in scheduler or an external scheduler such as UNIX cron).
 
 ### B: plain TUI session in a terminal multiplexer (terminal route)
 
 - Read: tail the watched session's rollout file under `${CODEX_HOME:-~/.codex}/sessions/YYYY/MM/DD/` (rollout files stay under the session's start-date directory even across midnight; when multiple sessions exist, match by session ID or `cwd`; if only one session exists, pick the most recently modified file) and capture the pane (`tmux capture-pane -p -t <pane>`, or `herdr pane read <pane>`), together with `progress.md` and `supervisor-log.md`.
 - Write: read the pane first to confirm the input line is empty (if non-empty, do not clear or send — escalate to `Needs judgment` per `SKILL.md`) and check whether Codex is showing an approval or selection menu. Because key input cannot be declined by the watched session, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor** (logged as `Approved`); otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key: `herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`. (`herdr agent prompt <agent> "<instruction>"` is an alternative for plain prompt delivery only, not for approval/selection menus.)
-- Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron) waking the supervisor.
+- Periodic wake-up: configured and removed by the supervisor (using its built-in scheduler or an external scheduler such as UNIX cron).
 
 ## Stopping and handoff
 
