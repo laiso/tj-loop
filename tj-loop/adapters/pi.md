@@ -6,15 +6,15 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 
 ### A: RPC (the supervisor hosts the watched session)
 
-- Watched session: a Pi session in a process the supervisor itself spawns in RPC mode (`pi --mode rpc`). RPC is point-to-point: a supervisor can only drive a Pi process it spawned.
-- Supervisor: the persistent process that hosts the watched session, or an agent driving that host on a periodic wake-up (heartbeat).
+- Watched session: an external, independent Pi session in a process the supervisor itself spawns in RPC mode (`pi --mode rpc`, not an internal subagent — internal subagents are out of scope). RPC is point-to-point: a supervisor can only drive a Pi process it spawned.
+- Supervisor: the persistent process that hosts the watched session, or an agent driving that host on a periodic wake-up (heartbeat); does no task work itself and acts as the sole human-facing interface.
 - Terminal multiplexer: not required.
 
 ### B: interactive TUI session in a terminal multiplexer (or helper extension)
 
-- Watched session: an interactive Pi session (worker or orchestrator, started by the human or an agent).
-- Supervisor: any agent that can read the session file and pane, and drive a terminal (or trigger a pre-loaded helper extension; see Mechanics B).
-- Terminal multiplexer: required for the key-input route (`tmux`, `Herdr`, `Orca`); not required if a helper extension was loaded into the watched session before startup (note: without a multiplexer pane, the supervisor cannot inspect live TUI approval menus or detect human mid-typing).
+- Watched session: an external, independent interactive Pi session (a worker, or an orchestrator acting as parent of parallel workers).
+- Supervisor: any external agent that can read the session file and pane, and drive a terminal (or trigger a pre-loaded helper extension; see Mechanics B); the human talks only to the supervisor.
+- Terminal multiplexer: required for the inter-session key-input route (`tmux`, `Herdr`, `Orca`); not required if a helper extension was loaded into the watched session before startup (note: without a multiplexer pane, the supervisor cannot inspect live TUI approval menus or detect a non-empty input line).
 
 ## Mechanics
 
@@ -27,15 +27,15 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 - Read: the stdout event stream, plus `get_state` (`isStreaming`, `messageCount`, `pendingMessageCount`), together with `progress.md` and `supervisor-log.md`; the `agent_settled` event means the watched session will not continue on its own.
 - Write: use `prompt` for the initial task and for resuming an idle (`agent_settled`) session. If `isStreaming` stays true with no output or `progress.md` movement across two consecutive wake-ups (`Stalled`), send one `steer` instruction (or escalate to `Needs judgment` if it still does not advance).
 - Permission/approval prompts: this RPC adapter does not define a verified runtime approval-response command (`Approved` is not supported in RPC mode). Pre-configure any delegated permissions before launch; if an approval prompt blocks execution in RPC mode, escalate immediately to `Needs judgment`.
-- Periodic wake-up: a timer loop in the host process (it owns the child), or an external scheduler talking to that persistent host.
+- Periodic wake-up: configured and removed by the supervisor — a timer loop in the host process (it owns the child), or an external scheduler talking to that persistent host.
 
 ### B: interactive session
 
 - Read: tail the watched session's file under `~/.pi/agent/sessions/` (when multiple session files exist, match by `cwd` or session metadata header; if only one session exists, pick the most recently modified file) **and** capture the terminal pane (`herdr pane read <pane>` or `tmux capture-pane -p -t <pane>`) when using the key-input route, together with `progress.md` and `supervisor-log.md`.
 - Write: there is no built-in external write API into a running interactive session.
   - **Terminal key input**: read the pane first to confirm the input line is empty (if non-empty, do not clear or send — escalate to `Needs judgment` per `SKILL.md`) and check for approval/selection menus. Because key input cannot be declined by the watched session, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor** (logged as `Approved`); otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
-  - **Helper extension** *(only usable if loaded into the watched session before startup; cannot inspect TUI menus or human mid-typing without a multiplexer pane)*: trigger the pre-loaded extension that calls `pi.sendUserMessage` on a signal you control.
-- Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron).
+  - **Helper extension** *(only usable if loaded into the watched session before startup; cannot inspect TUI menus or a non-empty input line without a multiplexer pane)*: trigger the pre-loaded extension that calls `pi.sendUserMessage` on a signal you control.
+- Periodic wake-up: configured and removed by the supervisor (using its built-in scheduler or an external scheduler such as UNIX cron).
 
 ## Stopping and handoff
 
