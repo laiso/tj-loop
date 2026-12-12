@@ -7,19 +7,19 @@ Status: used in resident-agent setups with Muse's built-in cron (not yet covered
 - Supervisor: Muse (a resident personal agent that interacts with the human).
 - Scheduler: Muse's built-in cron (prefer this over OS cron so the supervisor keeps its session context across wake-ups).
 - Watched session: a worker or an orchestrator driving parallel workers (for example, Claude Code as orchestrator driving Codex workers).
-- Terminal multiplexer: depends on the watched session's adapter (required for a TUI terminal route such as Herdr or tmux; not required for native/API adapters).
+- Terminal multiplexer: depends on the watched session's adapter (required for a TUI terminal route such as `Herdr` or `tmux`; not required for native/API adapters).
 
 ## Mechanics
 
-- Register on start: when starting a tj-loop run, register a recurring job in Muse's built-in cron at the chosen interval (e.g. every 15 minutes). Include the target session/pane identifier, the progress file path (`progress.md`), the supervisor log path (`supervisor-log.md`), and the instruction to apply the common rules in `SKILL.md`. Verify the job is active in Muse's cron list and record its job ID or name in `supervisor-log.md` so it can be removed cleanly later.
+- Register on start: when starting a tj-loop run, use Muse's built-in cron scheduling tool to register a recurring job at the chosen interval (e.g. every 15 minutes). Include the target session/pane identifier, the progress file path (`progress.md`), the supervisor log path (`supervisor-log.md`), and the instruction to apply the common rules in `SKILL.md`. Verify the job is active via Muse's cron list tool, and record its job ID or name on **line 1 (the metadata header)** of `supervisor-log.md` so it remains retrievable even after many log entries or context compaction.
 - Periodic wake-up (heartbeat) and state files: Muse's built-in cron wakes the supervisor session on each tick. Do not rely on manual check-ins. Even though Muse's built-in cron preserves session context, still read and append `progress.md` and `supervisor-log.md` on every wake-up as the source of truth (so supervision survives context compaction, restarts, or isolated cron turns).
 - Read and write: follow the adapter for the watched session — for example, `adapters/claude-code.md` (Arrangement B), `adapters/codex.md` (Arrangement B), or `adapters/antigravity.md` (Arrangement B) for terminal multiplexers, or the target's native API.
   - For a terminal multiplexer route (e.g. Herdr): read with `herdr pane read <pane>`, check `progress.md` and `supervisor-log.md`, verify the pane's input line is empty (and check for approval/selection menus) before sending, then write with `herdr pane send-text <pane> "<instruction>"` followed by `herdr pane send-keys <pane> enter` (or `tmux capture-pane -p` / `tmux send-keys`).
-  - When watching an orchestrator, read the top-level `progress.md` and send any resume instruction to the orchestrator rather than directly to individual workers.
+  - When watching an orchestrator, read the top-level `progress.md` (append-only rollups) and send any resume instruction to the orchestrator rather than directly to individual workers.
 - Handoff: when the watched session is `Needs judgment` or `Unreachable`, report the handoff to the human in Muse's conversation, append the handoff to `supervisor-log.md`, remove the cron job, and **leave the watched session running** so the human can inspect or take over with context intact.
 
 ## Stopping and handoff
 
-- **Handoff (`Needs judgment` or `Unreachable`)**: remove (deregister) the Muse built-in cron job only (using the job ID/name recorded in `supervisor-log.md`). **Do not stop** the watched worker or orchestrator.
+- **Handoff (`Needs judgment` or `Unreachable`)**: read line 1 (metadata header) of `supervisor-log.md` — or check Muse's cron list tool — to get the job ID/name, and remove (deregister) the Muse built-in cron job only. **Do not stop** the watched worker or orchestrator.
 - **Completion (`Done`)**: remove the Muse built-in cron job first. Leave interactive TUI sessions in place for the human; stop the watched session only if Muse spawned it as a dedicated background/headless process.
 - **Explicit abort / teardown**: remove the Muse built-in cron job first so no further wake-ups fire, then stop the watched worker or orchestrator (and any remaining workers) following its adapter's stopping instructions.

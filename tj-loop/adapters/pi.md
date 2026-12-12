@@ -7,14 +7,14 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 ### A: RPC (the supervisor hosts the worker)
 
 - Worker: a Pi session in a process the supervisor itself spawns in RPC mode (`pi --mode rpc`). RPC is point-to-point: a supervisor can only drive a Pi process it spawned.
-- Supervisor: the process that hosts the worker, or an agent driving that host on a schedule.
+- Supervisor: the persistent process that hosts the worker, or an agent driving that host on a periodic wake-up.
 - Terminal multiplexer: not required.
 
 ### B: an already-running interactive session
 
 - Worker: an interactive Pi session started by the human.
-- Supervisor: any agent that can read files and, for writing, drive a terminal or a helper extension (see Mechanics B).
-- Terminal multiplexer: required for the key-input route; not required with the helper extension.
+- Supervisor: any agent that can read the session file and pane, and drive a terminal (or trigger a pre-loaded helper extension; see Mechanics B).
+- Terminal multiplexer: required for the key-input route (`tmux`, `Herdr`, `Orca`); not required if a helper extension was loaded into the worker before startup.
 
 ## Mechanics
 
@@ -23,10 +23,21 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 - The worker reads LF-delimited JSON commands on stdin and writes events on stdout. A command names its type: `{"type":"prompt","message":"<instruction>"}` starts a run on an idle session; `{"type":"get_state"}` answers with the session state.
 - Read: the stdout event stream, plus `get_state` (`isStreaming`, `messageCount`, `pendingMessageCount`); the `agent_settled` event means the worker will not continue on its own.
 - Write: `prompt` starts a run on an idle session; `steer` and `follow_up` deliver input while it is streaming.
-- Periodic wake-up (heartbeat): the supervisor process itself (it owns the child), or cron around it.
-- Stop: stop the periodic wake-up, then end the child process; the worker session ends with it.
+- Periodic wake-up (heartbeat): a timer loop in the host process (it owns the child), or an external scheduler talking to that persistent host.
 
 ### B: interactive session
 
-- Read: tail the session's file under `~/.pi/agent/sessions/`.
-- Write: there is no external write path into a running interactive session. Use terminal key input, or a helper extension loaded into the worker in advance that calls `pi.sendUserMessage` on a signal you control.
+- Read: tail the worker's session file under `~/.pi/agent/sessions/` (match the target session's file; if the worker is the only session, pick the most recently modified file) **and** capture the terminal pane (`herdr pane read <pane>` or `tmux capture-pane -p`) when using the key-input route.
+- Write: there is no external write path into a running interactive session.
+  - **Terminal key input**: read the pane first to confirm the input line is empty (leftover text mixes with what you send) and check for approval/selection menus (per `SKILL.md`), then send text + Enter (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys`).
+  - **Helper extension** *(only usable if loaded into the worker before startup)*: trigger the pre-loaded extension that calls `pi.sendUserMessage` on a signal you control.
+- Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron).
+
+## Stopping and handoff
+
+- **Arrangement A (headless RPC)**:
+  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up and keep the child `pi --mode rpc` process alive (because a human cannot attach directly to a point-to-point stdio pipe). Report the session file path under `~/.pi/agent/sessions/` and latest state so the human can inspect it and instruct the supervisor to reply or abort.
+  - **Completion (`Done`)** or **Explicit abort / teardown**: remove the periodic wake-up first, then end the child process; the worker session ends with it.
+- **Arrangement B (interactive pane)**:
+  - **Handoff (`Needs judgment` or `Unreachable`)** or **Completion (`Done`)**: remove the periodic wake-up only and leave the interactive session running for the human.
+  - **Explicit abort / teardown**: remove the periodic wake-up first, then stop the worker session in the pane.

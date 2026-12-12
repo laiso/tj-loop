@@ -36,9 +36,9 @@ Supervisor            Supervisor                   Supervisor
 - Use **direct multi-worker** when the task is already split into independent lanes that only need per-worker progress checks and resume instructions.
 - Use **orchestrated** when work requires ongoing decomposition, coordination across workers, or result integration — the supervisor watches only the orchestrator and its top-level `progress.md`, leaving worker management to the orchestrator.
 
-**State files** hold all durable state: the watched session maintains a progress file (`progress.md` — or, when orchestrated, per-worker progress files/lanes rolled up into a top-level `progress.md` maintained by the orchestrator), and the supervisor reads and appends one line per judgment or intervention to its own log (`supervisor-log.md`). Because state lives in files rather than the supervisor's memory, a fresh supervisor session can pick up where the previous wake-up left off.
+**State files** hold all durable state: the watched session appends progress to an append-only progress file (`progress.md` — or, when orchestrated, per-worker progress files/lanes with timestamped rollups appended to a top-level `progress.md` by the orchestrator), and the supervisor reads and appends one line per judgment or intervention to its own log (`supervisor-log.md`). Because state lives in files rather than the supervisor's memory, a fresh supervisor session can pick up where the previous wake-up left off.
 
-tj-loop defines the contract between the supervisor and the watched session (state in files, at most one resume instruction per stall, handoff to the human on completion, when judgment is needed, or when the session is unreachable). The transport is pluggable: a terminal multiplexer (`tmux`, `Herdr` — a terminal multiplexer for coding agents, `Orca`, etc.) or a native channel (Claude Code `SendMessage`, ACP, RPC, or HTTP server API).
+tj-loop defines the contract between the supervisor and the watched session (state in files, at most one resume instruction per stall, report to the human on completion, and hand off to the human when judgment is needed or when the session is unreachable). The transport is pluggable: a terminal multiplexer (`tmux`, `Herdr` — a terminal multiplexer for coding agents, `Orca`, etc.) or a native channel (Claude Code `SendMessage`, ACP, RPC, or HTTP server API).
 
 ### Scheduler and periodic wake-up
 
@@ -81,7 +81,7 @@ Supervisor (Muse) ◄── periodic wake-up ── Scheduler (Muse built-in cro
   │  └── reads: top-level progress.md
   │ instructions / status checks (via Herdr)
 Orchestrator (Claude Code)
-  │  └── maintains: top-level progress.md
+  │  └── appends rollups: top-level progress.md
   │ parallel (via Herdr)
 Workers (Codex) × N
      └── append: per-worker progress files (or lanes)
@@ -98,7 +98,7 @@ Everything else (goal files, reports, dashboards, scoring gates) is an implement
 
 ## For agents
 
-The instructions a supervisor session follows live in the tj-loop skill: [tj-loop/SKILL.md](tj-loop/SKILL.md) holds the common rules, and the per-environment adapters sit beside it in the same directory. To install, copy the `tj-loop` directory into your skills directory (for Claude Code, `~/.claude/skills/`).
+The instructions a supervisor session follows live in the tj-loop skill: [tj-loop/SKILL.md](tj-loop/SKILL.md) holds the common rules, and the per-environment adapters live in the `tj-loop/adapters/` subdirectory. To install, copy the `tj-loop` directory into your skills directory (for Claude Code, `~/.claude/skills/`).
 
 ## References
 
