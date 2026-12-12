@@ -45,7 +45,7 @@ tj-loop defines the contract between the supervisor and the watched session (sta
 The scheduler and the supervisor do not have to be the same process:
 
 - **Separated** — an external scheduler such as UNIX cron starts a fresh supervisor session on every wake-up (tick) while the worker keeps its single long-running session. State files carry the supervisor's context across ticks.
-- **In-session** — a built-in loop inside the supervisor session, such as Claude Code `/loop` or OpenCode `/schedule`. Runs only while that session stays alive.
+- **In-session** — a built-in loop inside the supervisor session, such as Claude Code `/loop` (or similar runtime-native schedulers like OpenCode `/schedule`). Runs only while that session stays alive.
 - **Resident agent built-in cron** — a scheduler built into a resident agent (such as Muse — a resident personal agent — or OpenClaw Gateway cron) that wakes the supervisor without losing its session context.
 - **Host process timer** — a timer loop in a parent program that hosts a worker child process over RPC or ACP.
 
@@ -59,7 +59,7 @@ When the supervisor's runtime has a built-in scheduler, prefer it over OS cron s
 
 ## Relation to the Ralph loop and `/goal`
 
-- **Ralph loop** ([Geoffrey Huntley](https://ghuntley.com/ralph/)) — tj-loop started as an extension of the Ralph loop. The Ralph loop makes no judgment and restarts the worker in a fresh session on every iteration. tj-loop builds on that by keeping the worker's session and context intact, and adding an external supervisor that judges whether the watched session is `Progressing`, `Stalled`, `Done`, `Needs judgment`, or `Unreachable` (never treating an unreachable session as `Done`). When the scheduler and supervisor are separated, the "fresh session per tick + state in files" pattern is applied to the supervisor instead of the worker.
+- **Ralph loop** ([Geoffrey Huntley](https://ghuntley.com/ralph/)) — tj-loop started as an extension of the Ralph loop. The Ralph loop makes no judgment and restarts the worker in a fresh session on every iteration. tj-loop builds on that by keeping the worker's session and context intact, and adding an external supervisor that judges whether the watched session is `Progressing`, `No change (1/2)` (first wake-up with no progress change — logged without intervening), `Stalled` (second consecutive wake-up with no change, or blocked), `Done`, `Needs judgment`, or `Unreachable` (never treating an unreachable session as `Done`). When the scheduler and supervisor are separated, the "fresh session per tick + state in files" pattern is applied to the supervisor instead of the worker.
 - **`/goal`** — many coding agents provide an in-session `/goal` loop that keeps taking turns inside the same session until a goal condition is met. That continuation lives *inside* the session: if the session itself stalls, blocks, or exits, nothing inside it can resume it. tj-loop supplies continuation from *outside* via periodic wake-up. It can be paired with `/goal`, and it works equally well when the worker has no `/goal` at all.
 
 ## Example setup
@@ -90,7 +90,7 @@ Workers (Codex) × N
 ## Minimal requirements
 
 1. A watched session (worker or orchestrator) is running a task on its own.
-2. A supervisor runs on a periodic wake-up — an in-session loop (`/loop`, `/schedule`), a resident agent's built-in cron, an external scheduler such as UNIX cron, or a host process timer.
+2. A supervisor runs on a periodic wake-up — an in-session loop (such as Claude Code `/loop`), a resident agent's built-in cron, an external scheduler such as UNIX cron, or a host process timer.
 3. The supervisor can read the watched session's state, output, and state files.
 4. The supervisor can deliver a resume instruction the watched session will pick up.
 
@@ -98,7 +98,7 @@ Everything else (goal files, reports, dashboards, scoring gates) is an implement
 
 ## For agents
 
-The instructions a supervisor session follows live in the tj-loop skill: [tj-loop/SKILL.md](tj-loop/SKILL.md) holds the common rules, and the per-environment adapters live in the `tj-loop/adapters/` subdirectory. To install, copy the `tj-loop` directory into your skills directory (for Claude Code, `~/.claude/skills/`).
+The instructions a supervisor session follows live in the tj-loop skill: [tj-loop/SKILL.md](tj-loop/SKILL.md) holds the common rules, and the per-environment adapters live in the `tj-loop/adapters/` subdirectory. To install from the repository root, copy the inner `tj-loop/` directory into your skills directory (for Claude Code: `cp -r ./tj-loop ~/.claude/skills/`, resulting in `~/.claude/skills/tj-loop/SKILL.md`).
 
 ## References
 

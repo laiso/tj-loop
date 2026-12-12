@@ -22,8 +22,11 @@ Use when the watched session (a worker, or an orchestrator driving other workers
 
 ### A: native session messaging
 
-- Launch the worker: `claude --bg --dangerously-skip-permissions "<task>"`. Note the printed ID and session name. The task text includes the progress file path and the instruction to append progress (see the common rules in `SKILL.md`).
-- Read: the in-session `ListAgents` tool, or `claude agents --json` via Bash, together with `progress.md` and `supervisor-log.md`. Judge by the session's state (`working` means in progress, `done` means finished) and its recent output/messages (permission prompts, errors, or decline replies arrive in the agent's status/output or as messages back to the supervisor session). The `busy`/`idle` status only shows whether a tool call is running at that moment — an idle worker whose state is still `working` is between steps, so check `progress.md` before judging.
+- Launch the worker: `claude --bg "<task>"`. Add `--dangerously-skip-permissions` only in environments where auto-approval is intended and no permission prompts should reach the supervisor. Note the printed ID and session name. The task text includes the progress file path and the instruction to append progress (see the common rules in `SKILL.md`).
+- Read: the in-session `ListAgents` tool, or `claude agents --json` via Bash, together with `progress.md` and `supervisor-log.md`. Check both the session's state (`working` / `done`) **and** `progress.md` plus recent output/messages before judging:
+  - `busy`/`idle` only shows whether a tool call is running at that moment — an idle worker whose state is still `working` is between steps.
+  - Even when the session state reports `done`, verify `progress.md` and recent output/messages before judging `Done` (a session that stopped early or exited on an error is `Stalled` or `Needs judgment`, not `Done` — do not `claude stop <id>` on an incomplete run).
+  - Permission prompts, errors, or decline replies arrive in the agent's status/output or as messages back to the supervisor session.
 - Write: the in-session `SendMessage` tool, targeting the worker by the session name / agent ID noted at launch. There is no CLI command for sending into a running session, so this arrangement runs inside the supervisor session.
 - Delivery is not immediate: an instruction is read when the worker's current tool call returns, so a long call delays delivery by that call's length. After sending an instruction, do not re-judge immediately within the same wake-up turn — wait until the next periodic wake-up tick to judge whether it landed.
 - An instruction arrives as a request, not a command: the worker checks it against its own permissions and may decline it. A decline is handled by the common rules (`Needs judgment`).
@@ -31,15 +34,17 @@ Use when the watched session (a worker, or an orchestrator driving other workers
 
 ### B: interactive TUI session (terminal route)
 
-- Read: read the pane's visible output (e.g. `herdr pane read <pane>` or `tmux capture-pane -p`) together with `progress.md` and `supervisor-log.md`.
-- Write: read the pane first to confirm the input line is empty (leftover text mixes with what you send) and check whether Claude Code is showing a prompt or an approval/selection menu (per `SKILL.md`). Send text followed by Enter as a separate key (e.g. `herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys`). Key input lands as typed text, not as a `SendMessage` request.
+- Read: read the pane's visible output (e.g. `herdr pane read <pane>` or `tmux capture-pane -p -t <pane>`) together with `progress.md` and `supervisor-log.md`.
+- Write: read the pane first to confirm the input line is empty (leftover text mixes with what you send) and check whether Claude Code is showing a prompt or an approval/selection menu (per `SKILL.md`). Because key input cannot be declined by the watched session, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor**; otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
 - Periodic wake-up: supplied by the external supervisor's scheduler (e.g. Muse built-in cron or UNIX cron).
 
 ## Stopping and handoff
+
+(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Arrangement A (native background worker)**:
   - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up via `CronDelete` only, and leave the worker session intact for the human.
   - **Completion (`Done`)** or **Explicit abort / teardown**: remove the periodic wake-up via `CronDelete` first, then stop the background worker with `claude stop <id>`.
 - **Arrangement B (interactive TUI pane)**:
   - **Handoff (`Needs judgment` or `Unreachable`)** or **Completion (`Done`)**: remove the periodic wake-up first and leave the interactive session running for the human.
-  - **Explicit abort / teardown**: remove the periodic wake-up first, then stop the watched session in the pane.
+  - **Explicit abort / teardown**: remove the periodic wake-up first, then interrupt the active turn (`Ctrl-C`) or exit the watched session in the pane.

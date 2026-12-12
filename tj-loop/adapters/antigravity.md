@@ -24,19 +24,22 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
 - Spawn `agy acp` and keep it alive for the task. Add `--dangerously-skip-permissions` only when no permission prompts should reach the supervisor. Send LF-delimited JSON-RPC 2.0 on stdin and read messages on stdout:
   - Initialize: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`
   - Create session: `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"<workdir>","mcpServers":[]}}` → returns `sessionId` (the binding between supervisor and worker).
-  - Send instruction (resume): `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"<sessionId>","prompt":[{"type":"text","text":"<instruction>"}]}}` (returns when the turn ends).
+  - Send instruction (initial task after `session/new`, or resume instruction): `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"<sessionId>","prompt":[{"type":"text","text":"<instruction>"}]}}` (returns when the turn ends).
   - Cancel running turn: `{"jsonrpc":"2.0","id":4,"method":"session/cancel","params":{"sessionId":"<sessionId>"}}`
+  - Close session: `{"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":"<sessionId>"}}`
 - Read: `session/update` notifications stream the worker's reply text, each tool call and its result, token usage, and the session title.
-- Permission requests (`session/request_permission`): this is a server-to-client JSON-RPC request while `session/prompt` is in flight. If the requested action is within the supervisor's delegated permissions, answer with a JSON-RPC response selecting an allowed option (`{"jsonrpc":"2.0","id":<reqId>,"result":{"outcome":{"outcome":"selected","optionId":"<allowOptionId>"}}}`). If outside delegated permissions, do **not** send `session/prompt` — escalate immediately to `Needs judgment`.
+- Permission requests (`session/request_permission`): this is a server-to-client JSON-RPC request while `session/prompt` is in flight. If the requested action is within permissions explicitly delegated to the supervisor, answer with a JSON-RPC response selecting an allowed option (`{"jsonrpc":"2.0","id":<reqId>,"result":{"outcome":{"outcome":"selected","optionId":"<allowOptionId>"}}}`). If outside delegated permissions (or when unsure), do **not** send `session/prompt` — escalate immediately to `Needs judgment`.
 - Periodic wake-up (heartbeat): a timer loop in the host process keeping `agy acp` alive (or an external scheduler talking to that persistent host).
 
 ### B: interactive session
 
-- Read: read the pane's visible output (e.g. `herdr pane read <pane>` or `tmux capture-pane -p`) together with `progress.md` and `supervisor-log.md`.
-- Write: read the pane first to confirm the input field is empty (leftover text mixes with what you send) and check whether `agy` is showing an approval or selection menu (per `SKILL.md`). Send text to the pane, then an Enter key (e.g. `herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys`).
+- Read: read the pane's visible output (e.g. `herdr pane read <pane>` or `tmux capture-pane -p -t <pane>`) together with `progress.md` and `supervisor-log.md`.
+- Write: read the pane first to confirm the input field is empty (leftover text mixes with what you send) and check whether `agy` is showing an approval or selection menu (per `SKILL.md`). Because key input cannot be declined by the worker, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor**; otherwise escalate immediately to `Needs judgment`. Send text to the pane, then Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
 - Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron).
 
 ## Stopping and handoff
+
+(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Arrangement A (headless stdio)**:
   - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up and keep the `agy acp` child process alive (because a human cannot attach directly to a stdio ACP pipe). Report the `sessionId`, pending `session/request_permission` (if any), and latest `session/update` state so the human can decide and have the supervisor relay the response or cancel.
@@ -44,4 +47,4 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
   - **Explicit abort / teardown**: remove the periodic wake-up first, send `session/cancel`, then `session/close` or end the `agy acp` process.
 - **Arrangement B (interactive pane)**:
   - **Handoff (`Needs judgment` or `Unreachable`)** or **Completion (`Done`)**: remove the periodic wake-up only and leave the worker session running in the pane for the human.
-  - **Explicit abort / teardown**: remove the periodic wake-up first, then stop the worker session in the pane.
+  - **Explicit abort / teardown**: remove the periodic wake-up first, then interrupt the active turn (`Ctrl-C`) or exit the worker session in the pane.

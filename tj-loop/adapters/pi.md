@@ -27,17 +27,19 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 
 ### B: interactive session
 
-- Read: tail the worker's session file under `~/.pi/agent/sessions/` (match the target session's file; if the worker is the only session, pick the most recently modified file) **and** capture the terminal pane (`herdr pane read <pane>` or `tmux capture-pane -p`) when using the key-input route.
+- Read: tail the worker's session file under `~/.pi/agent/sessions/` (match the target session's file; if the worker is the only session, pick the most recently modified file) **and** capture the terminal pane (`herdr pane read <pane>` or `tmux capture-pane -p -t <pane>`) when using the key-input route.
 - Write: there is no external write path into a running interactive session.
-  - **Terminal key input**: read the pane first to confirm the input line is empty (leftover text mixes with what you send) and check for approval/selection menus (per `SKILL.md`), then send text + Enter (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys`).
+  - **Terminal key input**: read the pane first to confirm the input line is empty (leftover text mixes with what you send) and check for approval/selection menus (per `SKILL.md`). Because key input cannot be declined by the worker, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor**; otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
   - **Helper extension** *(only usable if loaded into the worker before startup)*: trigger the pre-loaded extension that calls `pi.sendUserMessage` on a signal you control.
 - Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron).
 
 ## Stopping and handoff
 
+(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
+
 - **Arrangement A (headless RPC)**:
   - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up and keep the child `pi --mode rpc` process alive (because a human cannot attach directly to a point-to-point stdio pipe). Report the session file path under `~/.pi/agent/sessions/` and latest state so the human can inspect it and instruct the supervisor to reply or abort.
   - **Completion (`Done`)** or **Explicit abort / teardown**: remove the periodic wake-up first, then end the child process; the worker session ends with it.
-- **Arrangement B (interactive pane)**:
+- **Arrangement B (interactive session)**:
   - **Handoff (`Needs judgment` or `Unreachable`)** or **Completion (`Done`)**: remove the periodic wake-up only and leave the interactive session running for the human.
-  - **Explicit abort / teardown**: remove the periodic wake-up first, then stop the worker session in the pane.
+  - **Explicit abort / teardown**: remove the periodic wake-up first, then interrupt the active turn (`Ctrl-C`) or exit the worker session in the pane (for a helper-extension-only setup with no multiplexer pane, leave termination to the human or the extension's stop signal).
