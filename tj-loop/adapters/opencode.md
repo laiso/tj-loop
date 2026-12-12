@@ -15,5 +15,5 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
 - Read: `GET /api/session` (list), `GET /api/session/active`, `GET /api/session/{sessionID}/message` (timeline); or the SDK (`@opencode/client`: `client.session.*`, `client.event.subscribe()`). On 1.x: `GET /session/status` returns busy/idle per session.
 - Write: `POST /api/session/{sessionID}/prompt` (2.x) — a prompt sent to an idle session restarts its agent loop, which is the resume action. On 1.x: `POST /session/:id/prompt_async`.
 - If the server requires authentication, send the credentials it was started with on every request. A rejected request (401) means the state cannot be read; apply the common rule for that case.
-- Heartbeat: cron; the supervisor is just an HTTP client. (OpenCode 2 also has an internal /goal and /schedule; neither is required here.)
-- Stop: stop the heartbeat. Leave the worker session as is; stop the server only if the supervisor started it.
+- Periodic wake-up (heartbeat): cron; the supervisor is just an HTTP client. (OpenCode 2 also has an internal /goal and /schedule; neither is required here.)
+- Stop: stop the periodic wake-up. Leave the worker session as is; stop the server only if the supervisor started it.

@@ -23,8 +23,8 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 - The worker reads LF-delimited JSON commands on stdin and writes events on stdout. A command names its type: `{"type":"prompt","message":"<instruction>"}` starts a run on an idle session; `{"type":"get_state"}` answers with the session state.
 - Read: the stdout event stream, plus `get_state` (`isStreaming`, `messageCount`, `pendingMessageCount`); the `agent_settled` event means the worker will not continue on its own.
 - Write: `prompt` starts a run on an idle session; `steer` and `follow_up` deliver input while it is streaming.
-- Heartbeat: the supervisor process itself (it owns the child), or cron around it.
-- Stop: stop the heartbeat, then end the child process; the worker session ends with it.
+- Periodic wake-up (heartbeat): the supervisor process itself (it owns the child), or cron around it.
+- Stop: stop the periodic wake-up, then end the child process; the worker session ends with it.
 
 ### B: interactive session
 
