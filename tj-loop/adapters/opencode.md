@@ -19,15 +19,15 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
   - **2.x**: `GET /api/session` (list sessions), `GET /api/session/active` (active/running state), and `GET /api/session/{sessionID}/message` (message timeline, latest output, and pending approval/input prompts); or the SDK (`@opencode/client`: `client.session.*`, `client.event.subscribe()`).
   - **1.x**: `GET /session` (list sessions), `GET /session/status` (`busy`/`idle` per session), and `GET /session/{sessionID}/message` (message timeline, latest output, and pending approval/input prompts).
 - Write: build the JSON body safely (e.g. via `jq -n --arg text "$INSTRUCTION" '{parts:[{type:"text",text:$text}]}'`) and send with `Content-Type: application/json`:
-  - **2.x**: `POST /api/session/{sessionID}/prompt` — a prompt sent to an idle session restarts its agent loop (initial task or resume instruction). Because this endpoint is synchronous and blocks until the turn finishes (or until a pending approval prompt is resolved), **dispatch it in a detached background process** while logging the HTTP status and errors to a file (never discard errors to `/dev/null`, so `401` / `4xx` / `5xx` failures are detected on the next wake-up):
+  - **2.x**: `POST /api/session/{sessionID}/prompt` — a prompt sent to an idle session restarts its agent loop (initial task or resume instruction). Because this endpoint is synchronous and blocks until the turn finishes (or until a pending approval prompt is resolved), **dispatch it in a detached background process** using per-session log files (overwritten on each send so concurrent workers never collide and stale HTTP statuses never mix in):
     ```bash
     PAYLOAD=$(jq -n --arg text "$INSTRUCTION" '{parts:[{type:"text",text:$text}]}')
-    nohup curl -sS -o /tmp/opencode-prompt.out -w "%{http_code}\n" \
+    nohup curl -sS -o "/tmp/opencode-prompt-${SESSION_ID}.out" -w "%{http_code}\n" \
       -X POST "http://127.0.0.1:4096/api/session/${SESSION_ID}/prompt" \
       -H "Content-Type: application/json" \
-      --data-raw "$PAYLOAD" >> /tmp/opencode-prompt.status 2>> /tmp/opencode-prompt.err </dev/null &
+      --data-raw "$PAYLOAD" > "/tmp/opencode-prompt-${SESSION_ID}.status" 2> "/tmp/opencode-prompt-${SESSION_ID}.err" </dev/null &
     ```
-    Then immediately log via `scripts/tj-loop-state.py tick` and end the wake-up turn. On the next wake-up, check `/tmp/opencode-prompt.status` / `.err` alongside the Read endpoints (a `401` means `Unreachable`; a `4xx`/`5xx` means delivery failed).
+    When sending a resume during a wake-up, record the `Stalled` (`resume sent`) judgment in `supervisor-log.md` per `SKILL.md` and end the wake-up turn. On the next wake-up, check `/tmp/opencode-prompt-${SESSION_ID}.status` and `.err` alongside the Read endpoints (a `401` means `Unreachable`; a `4xx`/`5xx` means delivery failed).
   - **1.x**: `POST /session/{sessionID}/prompt_async` (returns `204 No Content` immediately; check the HTTP status directly).
 - Pending approval prompts (`Approved` not supported over HTTP): this adapter does not send runtime approval responses over HTTP; pre-configure any permissions meant to run autonomously in OpenCode's server/session settings. If the message timeline (`GET /api/session/{sessionID}/message` on 2.x or `GET /session/{sessionID}/message` on 1.x) shows a pending permission/approval prompt, do **not** send `/prompt` or `/prompt_async` — escalate immediately to `Needs judgment` and leave `opencode serve` running so the human can approve in the TUI client.
 - Authentication: if the server requires authentication, send the credentials it was started with on every request. A rejected request (`401`) means the session is `Unreachable` (apply the `Unreachable` common rule in `SKILL.md`).
@@ -35,7 +35,7 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
 
 ## Stopping and handoff
 
-(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when `scripts/tj-loop-state.py tick` returns `"remove_wakeup": true`.)
+(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up only. **Do not** stop `opencode serve` or abort the session — the human needs the server running to attach with the TUI client and inspect or take over.
 - **Completion (`Done`)**: remove the periodic wake-up. Leave the watched session as is; stop `opencode serve` only if the supervisor started it exclusively for this run and is certain no human TUI may be attached.

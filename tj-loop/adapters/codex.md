@@ -48,7 +48,7 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
 
 ## Stopping and handoff
 
-(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when `scripts/tj-loop-state.py tick` returns `"remove_wakeup": true`.)
+(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up only. **Do not** send `turn/interrupt` or `Ctrl-C`, and do not stop `codex app-server` — leave any pending approval prompt and live thread context intact for the human.
 - **Completion (`Done`)**: remove the periodic wake-up. Leave interactive TUI sessions and shared `codex app-server` instances in place; stop `codex app-server` only if the supervisor spawned it exclusively for this run and is certain no human client may be attached.
