@@ -13,7 +13,7 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
 
 ### B: an already-running interactive session
 
-- Worker: an interactive `agy` session started by the human in a terminal pane (a multiplexer such as `tmux`, `Herdr`, or `Orca`).
+- Watched session: an interactive `agy` session (worker or orchestrator) started by the human in a terminal pane (a multiplexer such as `tmux`, `Herdr`, or `Orca`).
 - Supervisor: any agent that can read the pane and send text to it.
 - Terminal multiplexer: required (e.g. `tmux`, `Herdr`, `Orca`) — the pane is the read/write channel. ACP cannot attach to an interactive session, and a session started by hand cannot be taken over by Arrangement A.
 
@@ -28,7 +28,7 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
   - Cancel running turn: `{"jsonrpc":"2.0","id":4,"method":"session/cancel","params":{"sessionId":"<sessionId>"}}`
   - Close session: `{"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":"<sessionId>"}}`
 - Read: `session/update` notifications stream the worker's reply text, each tool call and its result, token usage, and the session title.
-- Permission requests (`session/request_permission`): this is a server-to-client JSON-RPC request while `session/prompt` is in flight. If the requested action is within permissions explicitly delegated to the supervisor, answer with a JSON-RPC response selecting an allowed option (`{"jsonrpc":"2.0","id":<reqId>,"result":{"outcome":{"outcome":"selected","optionId":"<allowOptionId>"}}}`). If outside delegated permissions (or when unsure), do **not** send `session/prompt` — escalate immediately to `Needs judgment`.
+- Permission requests (`session/request_permission`): this is a server-to-client JSON-RPC request while `session/prompt` is in flight. If the requested action is within permissions explicitly delegated to the supervisor, answer with a JSON-RPC response selecting an allowed option (`{"jsonrpc":"2.0","id":<reqId>,"result":{"outcome":{"outcome":"selected","optionId":"<allowOptionId>"}}}`) and log `Approved` (per `SKILL.md`). If outside delegated permissions (or when unsure), do **not** reply to `session/request_permission` (leave the request pending — do not auto-approve or reject it) — escalate immediately to `Needs judgment`.
 - Periodic wake-up (heartbeat): a timer loop in the host process keeping `agy acp` alive (or an external scheduler talking to that persistent host).
 
 ### B: interactive session

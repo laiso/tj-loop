@@ -7,13 +7,13 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
 ### A: app-server (native read/write)
 
 - Worker: a Codex session (thread) hosted on `codex app-server`.
-- Supervisor: any agent that can speak LF-delimited JSON-RPC 2.0 to the app-server on a periodic wake-up (preferring its built-in scheduler when available, otherwise an external scheduler such as UNIX cron).
+- Supervisor: any agent that can speak LF-delimited JSON-RPC 2.0 to the app-server on a periodic wake-up (heartbeat), preferring its built-in scheduler when available, otherwise an external scheduler such as UNIX cron.
 - Terminal multiplexer: not required.
 - Transport note: use a **socket listener** (e.g. `codex app-server --listen unix:///tmp/codex.sock`) whenever the supervisor connects per wake-up or a human attaches via `codex --remote <addr>`. The `stdio` transport has no socket address and is only usable by a persistent host process that owns the child process.
 
 ### B: plain TUI session in a terminal multiplexer (terminal route)
 
-- Worker: a standalone interactive `codex` TUI session that no app-server hosts.
+- Watched session: a standalone interactive `codex` TUI session (worker or orchestrator) that no app-server hosts.
 - Supervisor: any agent that can read the rollout file and terminal pane and send key input on a periodic wake-up.
 - Terminal multiplexer: required (`tmux`, `Herdr`, or `Orca`).
 - Note: both arrangements also work on top of a worker running Codex's own `/goal`; the judgment stays outside either way.
@@ -33,11 +33,11 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
   - Interrupt a turn: `{"jsonrpc":"2.0","id":7,"method":"turn/interrupt","params":{"threadId":"<threadId>"}}`
 - Read: `thread/read` and `thread/list` return a runtime status per thread (`notLoaded` / `idle` / `systemError` / `active`); the `waitingOnApproval` flag on an `active` thread means the worker is waiting for approval. `thread/status/changed` pushes changes; `thread/goal/get` reads the worker's goal state.
 - Handling `waitingOnApproval`: `turn/start` only works on an `idle` thread and cannot unblock an `active` thread waiting on approval. On a per-wake-up socket connection (or whenever the requested action is outside delegated permissions), do **not** send `turn/start` — escalate immediately to `Needs judgment` and leave the thread and server running so the human can approve via `codex --remote <addr>`. (Only a persistent host receiving server-initiated approval requests may reply directly, and only within permissions explicitly delegated to the supervisor.)
-- Periodic wake-up (heartbeat): the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron) waking the supervisor.
+- Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron) waking the supervisor.
 
 ### B: plain TUI session in a terminal multiplexer (terminal route)
 
-- Read: tail the worker's rollout file under `$CODEX_HOME/sessions/YYYY/MM/DD/` (pick the file for the worker's session; if the worker is the only session, the most recently modified one) and capture the pane (`tmux capture-pane -p -t <pane>`, or `herdr pane read <pane>`).
+- Read: tail the worker's rollout file under `${CODEX_HOME:-~/.codex}/sessions/YYYY/MM/DD/` (rollout files stay under the session's start-date directory even across midnight; when multiple sessions exist, match by session ID or `cwd`; if only one session exists, pick the most recently modified file) and capture the pane (`tmux capture-pane -p -t <pane>`, or `herdr pane read <pane>`).
 - Write: read the pane first to confirm the input line is empty (leftover text mixes with what you send) and check whether Codex is showing an approval or selection menu (per `SKILL.md`). Because key input cannot be declined by the worker, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor**; otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key: `herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`. (`herdr agent prompt <agent> "<instruction>"` is an alternative for plain prompt delivery only, not for approval/selection menus.)
 - Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron) waking the supervisor.
 

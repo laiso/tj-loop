@@ -29,7 +29,7 @@ Use when the watched session (a worker, or an orchestrator driving other workers
   - Permission prompts, errors, or decline replies arrive in the agent's status/output or as messages back to the supervisor session.
 - Write: the in-session `SendMessage` tool, targeting the worker by the session name / agent ID noted at launch. There is no CLI command for sending into a running session, so this arrangement runs inside the supervisor session.
 - Delivery is not immediate: an instruction is read when the worker's current tool call returns, so a long call delays delivery by that call's length. After sending an instruction, do not re-judge immediately within the same wake-up turn — wait until the next periodic wake-up tick to judge whether it landed.
-- An instruction arrives as a request, not a command: the worker checks it against its own permissions and may decline it. A decline is handled by the common rules (`Needs judgment`).
+- An instruction arrives as a request, not a command: the worker checks it against its own permissions and may decline it. A decline is handled by the common rules (`Needs judgment`). Likewise, because `SendMessage` only lands after a tool call returns and cannot approve a blocking permission prompt on a background worker, any blocking permission prompt (when `--dangerously-skip-permissions` or pre-configured allow rules are not in effect) cannot be approved by the supervisor and must be escalated immediately to `Needs judgment`.
 - Periodic wake-up (heartbeat): register `/loop <interval> <prompt>` (or invoke the in-session `CronCreate` tool directly) with a prompt that applies the common rules in `SKILL.md`. Record the 8-character cron job ID (visible via `CronList`) on line 1 of `supervisor-log.md`. To remove the periodic wake-up autonomously from inside a wake-up turn, call `CronDelete` with that job ID (reading line 1 of `supervisor-log.md` or calling `CronList` if needed).
 
 ### B: interactive TUI session (terminal route)
@@ -43,7 +43,7 @@ Use when the watched session (a worker, or an orchestrator driving other workers
 (When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Arrangement A (native background worker)**:
-  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up via `CronDelete` only, and leave the worker session intact for the human.
+  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up via `CronDelete` only, leave the worker session intact, and report its session ID, session name, and `progress.md` state so the human can inspect or resume it interactively (e.g. via `claude --resume <id>` or `claude agents`).
   - **Completion (`Done`)** or **Explicit abort / teardown**: remove the periodic wake-up via `CronDelete` first, then stop the background worker with `claude stop <id>`.
 - **Arrangement B (interactive TUI pane)**:
   - **Handoff (`Needs judgment` or `Unreachable`)** or **Completion (`Done`)**: remove the periodic wake-up first and leave the interactive session running for the human.

@@ -98,7 +98,7 @@ Everything else (goal files, reports, dashboards, scoring gates) is an implement
 
 ## For agents
 
-The instructions a supervisor session follows live in the tj-loop skill: [tj-loop/SKILL.md](tj-loop/SKILL.md) holds the common rules, and the per-environment adapters live in the `tj-loop/adapters/` subdirectory. To install from the repository root, copy the inner `tj-loop/` directory into your skills directory (for Claude Code: `cp -r ./tj-loop ~/.claude/skills/`, resulting in `~/.claude/skills/tj-loop/SKILL.md`).
+The instructions a supervisor session follows live in the tj-loop skill: [tj-loop/SKILL.md](tj-loop/SKILL.md) holds the common rules, and the per-environment adapters live in the `tj-loop/adapters/` subdirectory. To install from the repository root, copy the inner `tj-loop/` directory into your skills directory (for Claude Code: `mkdir -p ~/.claude/skills && cp -r ./tj-loop ~/.claude/skills/`, resulting in `~/.claude/skills/tj-loop/SKILL.md`).
 
 ## References
 
