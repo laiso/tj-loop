@@ -4,9 +4,11 @@ Version: `1.1.0`
 
 ![Jerry keeping Tom moving](assets/tom-and-jerry.gif)
 
-Self-healing for a main-task coding-agent session: an external supervisor wakes up periodically, checks whether the worker is progressing or stalled, and sends a resume instruction when it stalls.
+Self-healing for a main-task coding-agent session: an external supervisor wakes up periodically, checks whether the watched session is progressing or stalled, and sends a resume instruction when it stalls.
 
 Like Kubernetes self-healing ("bring the system back when it drifts from the desired state"), the supervisor restores forward progress automatically. The difference is how it recovers: instead of restarting the process and discarding context, it resumes the running session with its context intact.
+
+In its basic form, a scheduler wakes the supervisor to check the watched session (a worker, or an orchestrator driving parallel workers) and its state files:
 
 ![How tj-loop works](assets/tj-loop-flow.png)
 
@@ -15,36 +17,49 @@ Like Kubernetes self-healing ("bring the system back when it drifts from the des
 A tj-loop setup separates scheduling, supervision, optional orchestration, and task execution:
 
 1. **Scheduler** — supplies periodic wake-up (heartbeat), triggering the supervisor on a fixed interval.
-2. **Supervisor** — faces the human. On each wake-up, it reads the watched session's state and state files, judges progress, and sends a resume instruction or hands off to the human.
-3. **Orchestrator** *(optional)* — sits between the supervisor and workers in a terminal multiplexer or over RPC/ACP. Breaks work down and drives the workers.
+2. **Supervisor** — watches the running session on each wake-up, reads its state and state files, judges progress, and either sends a resume instruction or reports and hands off to the human (acting as the human-facing interface in resident-agent setups).
+3. **Orchestrator** *(optional)* — sits between the supervisor and parallel workers, breaking work down and driving the workers.
 4. **Worker** — runs the actual task (a single worker, or multiple workers running in parallel).
 
-The basic shape is two roles: a **supervisor** and a **worker**. When parallelizing work, place an **orchestrator** in between — the supervisor watches and resumes the orchestrator, and the orchestrator drives each worker. A supervisor can also watch multiple workers directly.
+Three topologies cover most setups:
 
-**State files** hold all durable state: the worker appends progress to a progress file (`progress.md`), and the supervisor appends one line per judgment or intervention to its own log (`supervisor-log.md`). Because state lives in files rather than the supervisor's memory, a fresh supervisor session can pick up where the previous wake-up left off.
+```text
+(1) Basic             (2) Direct multi-worker      (3) Orchestrated
+Supervisor            Supervisor                   Supervisor
+    │                     ├──► Worker 1                │ (watches top-level progress.md)
+    ▼                     ├──► Worker 2                ▼
+  Worker                  └──► Worker N            Orchestrator
+                                                       ├──► Worker 1
+                                                       └──► Worker N
+```
 
-tj-loop defines the contract between the supervisor and what it watches (state in files, at most one resume instruction per stall, handoff to the human on completion or when judgment is needed). The transport is pluggable: a terminal multiplexer (tmux, Herdr, Rex, Orca, etc.) or a native channel (Claude Code `SendMessage`, ACP, RPC, or HTTP server API).
+- Use **direct multi-worker** when the task is already split into independent lanes that only need per-worker progress checks and resume instructions.
+- Use **orchestrated** when work requires ongoing decomposition, coordination across workers, or result integration — the supervisor watches only the orchestrator and its top-level `progress.md`, leaving worker management to the orchestrator.
+
+**State files** hold all durable state: the watched session maintains a progress file (`progress.md` — or, when orchestrated, per-worker progress files/lanes rolled up into a top-level `progress.md` maintained by the orchestrator), and the supervisor reads and appends one line per judgment or intervention to its own log (`supervisor-log.md`). Because state lives in files rather than the supervisor's memory, a fresh supervisor session can pick up where the previous wake-up left off.
+
+tj-loop defines the contract between the supervisor and the watched session (state in files, at most one resume instruction per stall, handoff to the human on completion, when judgment is needed, or when the session is unreachable). The transport is pluggable: a terminal multiplexer (`tmux`, `Herdr` — a terminal multiplexer for coding agents, `Orca`, etc.) or a native channel (Claude Code `SendMessage`, ACP, RPC, or HTTP server API).
 
 ### Scheduler and periodic wake-up
 
 The scheduler and the supervisor do not have to be the same process:
 
-- **Separated** — an external scheduler such as UNIX cron starts a fresh supervisor session on every wake-up while the worker keeps its single long-running session. State files carry the supervisor's context across ticks.
+- **Separated** — an external scheduler such as UNIX cron starts a fresh supervisor session on every wake-up (tick) while the worker keeps its single long-running session. State files carry the supervisor's context across ticks.
 - **In-session** — a built-in loop inside the supervisor session, such as Claude Code `/loop` or OpenCode `/schedule`. Runs only while that session stays alive.
-- **Resident agent built-in cron** — a scheduler built into a resident agent (such as Muse or OpenClaw Gateway cron) that wakes the supervisor without losing its session context.
+- **Resident agent built-in cron** — a scheduler built into a resident agent (such as Muse — a resident personal agent — or OpenClaw Gateway cron) that wakes the supervisor without losing its session context.
 - **Host process timer** — a timer loop in a parent program that hosts a worker child process over RPC or ACP.
 
 When the supervisor's runtime has a built-in scheduler, prefer it over OS cron so the supervisor keeps its session context. Register the periodic wake-up when starting a tj-loop run, and remove it when the task finishes or is handed off to the human.
 
 ### Terminology
 
-- **Supervisor** — follows the LangGraph supervisor pattern (an agent that reads state and decides whether to resume or hand off), rather than a rule-based process restarter such as Erlang/OTP or `supervisord`.
+- **Supervisor** — follows the LangGraph multi-agent supervisor pattern (an agent that reads state and decides whether to resume or hand off), rather than a rule-based process restarter such as Erlang/OTP or `supervisord`.
 - **Orchestrator** and **Worker** — follow Anthropic's orchestrator-workers pattern and standard process terminology (as in Celery or nginx).
-- **Periodic wake-up (heartbeat)** — periodic wake-up is the factual term used throughout; "heartbeat" is noted on first mention for compatibility with existing files.
+- **Periodic wake-up (heartbeat)** — periodic wake-up is the factual term used throughout; "heartbeat" is noted on first mention because it is commonly used for this concept in agent runtimes and skills.
 
 ## Relation to the Ralph loop and `/goal`
 
-- **Ralph loop** ([Geoffrey Huntley](https://ghuntley.com/ralph/)) — tj-loop started as an extension of the Ralph loop. The Ralph loop makes no judgment and restarts the worker in a fresh session on every iteration. tj-loop builds on that by keeping the worker's session and context intact, and adding an external supervisor that judges whether the worker is progressing, stalled, done, or needs human judgment. When the scheduler and supervisor are separated, the "fresh session per tick + state in files" pattern is applied to the supervisor instead of the worker.
+- **Ralph loop** ([Geoffrey Huntley](https://ghuntley.com/ralph/)) — tj-loop started as an extension of the Ralph loop. The Ralph loop makes no judgment and restarts the worker in a fresh session on every iteration. tj-loop builds on that by keeping the worker's session and context intact, and adding an external supervisor that judges whether the watched session is `Progressing`, `Stalled`, `Done`, `Needs judgment`, or `Unreachable` (never treating an unreachable session as `Done`). When the scheduler and supervisor are separated, the "fresh session per tick + state in files" pattern is applied to the supervisor instead of the worker.
 - **`/goal`** — many coding agents provide an in-session `/goal` loop that keeps taking turns inside the same session until a goal condition is met. That continuation lives *inside* the session: if the session itself stalls, blocks, or exits, nothing inside it can resume it. tj-loop supplies continuation from *outside* via periodic wake-up. It can be paired with `/goal`, and it works equally well when the worker has no `/goal` at all.
 
 ## Example setup
@@ -52,30 +67,32 @@ When the supervisor's runtime has a built-in scheduler, prefer it over OS cron s
 One concrete setup using a resident supervisor, an orchestrator, and parallel workers:
 
 - **Scheduler**: Muse built-in cron (every 15 minutes)
-- **Supervisor**: Muse (resident agent facing the human)
+- **Supervisor**: Muse (a resident personal agent facing the human)
 - **Orchestrator**: Claude Code
 - **Workers**: Codex (× N)
-- **Multiplexer**: Herdr
-- **State files**: `progress.md` / `supervisor-log.md`
+- **Multiplexer**: Herdr (a terminal multiplexer for coding agents)
+- **State files**: top-level `progress.md` / per-worker progress files / `supervisor-log.md`
 
 ```text
 Human
   │ conversation
 Supervisor (Muse) ◄── periodic wake-up ── Scheduler (Muse built-in cron)
-  │ instructions / status checks
-Orchestrator (Claude Code) ── Multiplexer (Herdr)
-  │ parallel
+  │  ├── reads & appends: supervisor-log.md
+  │  └── reads: top-level progress.md
+  │ instructions / status checks (via Herdr)
+Orchestrator (Claude Code)
+  │  └── maintains: top-level progress.md
+  │ parallel (via Herdr)
 Workers (Codex) × N
-  │ write progress
-State files (progress.md / supervisor-log.md)
+     └── append: per-worker progress files (or lanes)
 ```
 
 ## Minimal requirements
 
-1. A worker (or orchestrator) session is running a task on its own.
-2. A supervisor runs on a periodic wake-up — an in-session loop (`/loop`, `/schedule`), an external cron (UNIX cron or a resident agent's built-in cron), or a host process timer.
-3. The supervisor can read the running session's state, output, and state files.
-4. The supervisor can deliver a resume instruction the session will pick up.
+1. A watched session (worker or orchestrator) is running a task on its own.
+2. A supervisor runs on a periodic wake-up — an in-session loop (`/loop`, `/schedule`), a resident agent's built-in cron, an external scheduler such as UNIX cron, or a host process timer.
+3. The supervisor can read the watched session's state, output, and state files.
+4. The supervisor can deliver a resume instruction the watched session will pick up.
 
 Everything else (goal files, reports, dashboards, scoring gates) is an implementation detail of a particular setup.
 
@@ -87,5 +104,7 @@ The instructions a supervisor session follows live in the tj-loop skill: [tj-loo
 
 - [codex-whip](https://github.com/agticorp/codex-whip) by agticorp — the closest prior work we found in a survey on 2026-11-19: a manager LLM, woken periodically, reads a Codex session's state via tmux and injects continuations.
 - [Ralph loop](https://ghuntley.com/ralph/) by Geoffrey Huntley — the starting point this pattern builds on.
+- [Building Effective Agents](https://www.anthropic.com/engineering/building-effective-agents) by Anthropic — source of the orchestrator-workers pattern terminology.
+- [LangGraph Supervisor](https://github.com/langchain-ai/langgraph-supervisor-py) — prior art for the supervisor agent terminology.
 - [Claude Code Scheduled Tasks (`/loop`)](https://code.claude.com/docs/en/scheduled-tasks) — in-session periodic wake-up documentation.
 - [OpenClaw Cron Jobs](https://docs.claw.so/engine/automation/cron-jobs/) — resident-agent Gateway cron documentation.
