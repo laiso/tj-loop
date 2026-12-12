@@ -22,7 +22,7 @@ Use when the watched session (a worker, or an orchestrator driving other workers
 
 ### A: native session messaging
 
-- Launch the worker: `claude --bg "<task>"`. Add `--dangerously-skip-permissions` only in environments where auto-approval is intended and no permission prompts should reach the supervisor. Note the printed ID and session name. The task text includes the progress file path and the instruction to append progress (see the common rules in `SKILL.md`).
+- Launch the worker: `claude --bg "<task>"`. Because Arrangement A cannot approve blocking permission prompts at runtime (`Approved` is not supported via `SendMessage`), any operations meant to run autonomously must be pre-authorized via allow rules or `--dangerously-skip-permissions` (add `--dangerously-skip-permissions` only when full auto-approval is intended). Note the printed ID and session name. The task text includes the progress file path and the instruction to append progress (see the common rules in `SKILL.md`).
 - Read: the in-session `ListAgents` tool, or `claude agents --json` via Bash, together with `progress.md` and `supervisor-log.md`. Check both the session's state (`working` / `done`) **and** `progress.md` plus recent output/messages before judging:
   - `busy`/`idle` only shows whether a tool call is running at that moment — an idle worker whose state is still `working` is between steps.
   - Even when the session state reports `done`, verify `progress.md` and recent output/messages before judging `Done` (a session that stopped early or exited on an error is `Stalled` or `Needs judgment`, not `Done` — do not `claude stop <id>` on an incomplete run).
@@ -35,7 +35,7 @@ Use when the watched session (a worker, or an orchestrator driving other workers
 ### B: interactive TUI session (terminal route)
 
 - Read: read the pane's visible output (e.g. `herdr pane read <pane>` or `tmux capture-pane -p -t <pane>`) together with `progress.md` and `supervisor-log.md`.
-- Write: read the pane first to confirm the input line is empty (leftover text mixes with what you send) and check whether Claude Code is showing a prompt or an approval/selection menu (per `SKILL.md`). Because key input cannot be declined by the watched session, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor**; otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
+- Write: read the pane first to confirm the input line is empty (if non-empty, do not clear or send — escalate to `Needs judgment` per `SKILL.md`) and check whether Claude Code is showing a prompt or an approval/selection menu. Because key input cannot be declined by the watched session, **only select an approval option if the requested action is within permissions explicitly delegated to the supervisor** (logged as `Approved`); otherwise escalate immediately to `Needs judgment`. Send text followed by Enter as a separate key (`herdr pane send-text <pane> "<instruction>"` + `herdr pane send-keys <pane> enter`, or `tmux send-keys -t <pane> -l "<instruction>"` + `tmux send-keys -t <pane> Enter`).
 - Periodic wake-up: supplied by the external supervisor's scheduler (e.g. Muse built-in cron or UNIX cron).
 
 ## Stopping and handoff
