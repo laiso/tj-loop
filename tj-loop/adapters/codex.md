@@ -13,7 +13,7 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
 
 ### B: plain TUI session in a terminal multiplexer (terminal route)
 
-- Watched session: a standalone interactive `codex` TUI session (worker or orchestrator) that no app-server hosts.
+- Watched session: a standalone interactive `codex` TUI session (worker or orchestrator, started by the human or an agent) that no app-server hosts.
 - Supervisor: any agent that can read the rollout file and terminal pane and send key input on a periodic wake-up.
 - Terminal multiplexer: required (`tmux`, `Herdr`, or `Orca`).
 - Note: both arrangements also work on top of a watched session running Codex's own `/goal`; the judgment stays outside either way.
@@ -27,16 +27,17 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
   - Initialize (new connection / newly started server): `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"tj-loop","version":"1.1.0"}}}`
   - Start a new thread (when the supervisor launches a fresh task on its own server): `{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"<workdir>"}}` → returns `threadId`, then send the initial task with `turn/start`.
   - List existing threads (when attaching to a human-started session): `{"jsonrpc":"2.0","id":3,"method":"thread/list","params":{}}`
-  - Read a thread: `{"jsonrpc":"2.0","id":4,"method":"thread/read","params":{"threadId":"<threadId>"}}`
-  - Start a turn (initial task or resume on an `idle` thread): `{"jsonrpc":"2.0","id":5,"method":"turn/start","params":{"threadId":"<threadId>","input":[{"type":"userMessage","text":"<instruction>"}]}}`
-  - Steer a running turn: `{"jsonrpc":"2.0","id":6,"method":"turn/steer","params":{"threadId":"<threadId>","input":[{"type":"userMessage","text":"<instruction>"}]}}`
-  - Interrupt a turn: `{"jsonrpc":"2.0","id":7,"method":"turn/interrupt","params":{"threadId":"<threadId>"}}`
-- Read: `thread/read` and `thread/list` return a runtime status per thread (`notLoaded` / `idle` / `systemError` / `active`), read together with `progress.md` and `supervisor-log.md`; the `waitingOnApproval` flag on an `active` thread means the watched session is waiting for approval. `thread/status/changed` pushes changes; `thread/goal/get` reads the session's goal state.
+  - Read a thread with turn history (required to inspect recent output and obtain the active `<turnId>`): `{"jsonrpc":"2.0","id":4,"method":"thread/read","params":{"threadId":"<threadId>","includeTurns":true}}`
+  - Resume/reload an unloaded (`notLoaded`) thread: `{"jsonrpc":"2.0","id":5,"method":"thread/resume","params":{"threadId":"<threadId>"}}`
+  - Start a turn (initial task or resume on an `idle` thread): `{"jsonrpc":"2.0","id":6,"method":"turn/start","params":{"threadId":"<threadId>","input":[{"type":"text","text":"<instruction>"}]}}`
+  - Steer a running turn (requires the current active `<turnId>` from `thread/read`): `{"jsonrpc":"2.0","id":7,"method":"turn/steer","params":{"threadId":"<threadId>","expectedTurnId":"<turnId>","input":[{"type":"text","text":"<instruction>"}]}}`
+  - Interrupt a running turn (requires `<turnId>`): `{"jsonrpc":"2.0","id":8,"method":"turn/interrupt","params":{"threadId":"<threadId>","turnId":"<turnId>"}}`
+- Read: `thread/read` (with `"includeTurns":true`) and `thread/list` return a runtime status per thread (`notLoaded` / `idle` / `systemError` / `active`), read together with `progress.md` and `supervisor-log.md`; `activeFlags` on an `active` thread may include `"waitingOnApproval"` or `"waitingOnUserInput"`. `thread/status/changed` pushes changes; `thread/goal/get` reads the session's goal state.
 - Handling each non-idle state:
-  - `waitingOnApproval` (`active`): `turn/start` only works on an `idle` thread and cannot unblock an `active` thread waiting on approval. On a per-wake-up socket connection (or whenever the requested action is outside delegated permissions), do **not** send `turn/start` — escalate immediately to `Needs judgment` and leave the thread and server running so the human can approve via `codex --remote <addr>`. (Only a persistent host receiving server-initiated approval requests may reply directly, and only within permissions explicitly delegated to the supervisor.)
-  - `active` (not `waitingOnApproval`, stalled with no output or `progress.md` change across two consecutive wake-ups): send one `turn/steer` nudge (or `turn/interrupt` followed by `turn/start` if the turn is hung).
+  - `waitingOnApproval` or `waitingOnUserInput` (`active`): `turn/start` only works on an `idle` thread and cannot unblock an `active` thread waiting on approval or tool user-input requests. On a per-wake-up socket connection (or whenever the requested action is outside delegated permissions), do **not** send `turn/start` — escalate immediately to `Needs judgment` and leave the thread and server running so the human can respond via `codex --remote <addr>`. (Only a persistent host receiving server-initiated approval/input requests may reply directly, and only within permissions explicitly delegated to the supervisor.)
+  - `active` (no `waitingOnApproval` / `waitingOnUserInput`, stalled with no output or `progress.md` change across two consecutive wake-ups): send one `turn/steer` nudge (with `expectedTurnId`), or `turn/interrupt` (with `turnId`) followed by `turn/start` if the turn is hung.
   - `systemError`: blocked on error — send one `turn/start` resume instruction; if the error persists or `turn/start` fails, escalate to `Needs judgment`.
-  - `notLoaded`: cannot `turn/start` directly on an unloaded thread; reload/resume the thread if supported, otherwise escalate to `Needs judgment` / `Unreachable`.
+  - `notLoaded`: cannot `turn/start` directly on an unloaded thread; call `thread/resume` first to reload the thread, then inspect/resume (if `thread/resume` fails, escalate to `Needs judgment` / `Unreachable`).
 - Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron) waking the supervisor.
 
 ### B: plain TUI session in a terminal multiplexer (terminal route)
@@ -47,8 +48,8 @@ Status: not yet run end-to-end; written from the official Codex documentation (a
 
 ## Stopping and handoff
 
-(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
+(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when `scripts/tj-loop-state.py tick` returns `"remove_wakeup": true`.)
 
 - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up only. **Do not** send `turn/interrupt` or `Ctrl-C`, and do not stop `codex app-server` — leave any pending approval prompt and live thread context intact for the human.
 - **Completion (`Done`)**: remove the periodic wake-up. Leave interactive TUI sessions and shared `codex app-server` instances in place; stop `codex app-server` only if the supervisor spawned it exclusively for this run and is certain no human client may be attached.
-- **Explicit abort / teardown**: remove the periodic wake-up first, then interrupt the active turn (A: `turn/interrupt`; B: `Ctrl-C` in the pane, or exit the session) and stop `codex app-server` if the supervisor spawned it exclusively for this run.
+- **Explicit abort / teardown**: remove the periodic wake-up first, then interrupt the active turn (A: `turn/interrupt` with `turnId`; B: `Ctrl-C` in the pane, or exit the session) and stop `codex app-server` if the supervisor spawned it exclusively for this run.

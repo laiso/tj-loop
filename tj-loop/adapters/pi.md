@@ -10,9 +10,9 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 - Supervisor: the persistent process that hosts the watched session, or an agent driving that host on a periodic wake-up (heartbeat).
 - Terminal multiplexer: not required.
 
-### B: an already-running interactive session
+### B: interactive TUI session in a terminal multiplexer (or helper extension)
 
-- Watched session: an interactive Pi session (worker or orchestrator) started by the human.
+- Watched session: an interactive Pi session (worker or orchestrator, started by the human or an agent).
 - Supervisor: any agent that can read the session file and pane, and drive a terminal (or trigger a pre-loaded helper extension; see Mechanics B).
 - Terminal multiplexer: required for the key-input route (`tmux`, `Herdr`, `Orca`); not required if a helper extension was loaded into the watched session before startup (note: without a multiplexer pane, the supervisor cannot inspect live TUI approval menus or detect human mid-typing).
 
@@ -42,7 +42,7 @@ Status: not yet run end-to-end; written from the official Pi documentation (RPC 
 (When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Arrangement A (headless RPC)**:
-  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up and keep the child `pi --mode rpc` process alive (because a human cannot attach directly to a point-to-point stdio pipe). Report the session file path under `~/.pi/agent/sessions/` and latest state so the human can inspect it and instruct the supervisor to reply or abort.
+  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up and keep the child `pi --mode rpc` process alive (because a human cannot attach directly to a point-to-point stdio pipe). Report the session file path under `~/.pi/agent/sessions/` and latest state so the human can inspect it and instruct the supervisor to reply or abort. (When using a host process timer rather than an interactive agent supervisor, expose a control interface such as a local socket or stdin so the human can send the reply or abort command after the timer stops.)
   - **Completion (`Done`)** or **Explicit abort / teardown**: remove the periodic wake-up first, then end the child process; the watched session ends with it.
 - **Arrangement B (interactive session)**:
   - **Handoff (`Needs judgment` or `Unreachable`)** or **Completion (`Done`)**: remove the periodic wake-up only and leave the interactive session running for the human.

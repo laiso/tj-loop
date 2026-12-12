@@ -4,7 +4,7 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
 
 ## Arrangement
 
-- Watched session: an OpenCode session (worker or orchestrator) served by `opencode serve`. A session a human drives in the TUI is the same session, because the TUI is a client of the server.
+- Watched session: an OpenCode session (worker or orchestrator) served by `opencode serve`. To share the same session with a human-facing TUI on OpenCode 2.x, start the server explicitly with `opencode serve` and connect the TUI with `opencode --server http://127.0.0.1:4096` (or use `opencode service` with `opencode api`).
 - Supervisor: any agent that can make HTTP calls on a periodic wake-up (heartbeat), preferring its built-in scheduler when available, otherwise an external scheduler such as UNIX cron.
 - Terminal multiplexer: not required.
 
@@ -18,25 +18,24 @@ Status: not yet run end-to-end; written from the official OpenCode documentation
 - Read (together with `progress.md` and `supervisor-log.md`):
   - **2.x**: `GET /api/session` (list sessions), `GET /api/session/active` (active/running state), and `GET /api/session/{sessionID}/message` (message timeline, latest output, and pending approval/input prompts); or the SDK (`@opencode/client`: `client.session.*`, `client.event.subscribe()`).
   - **1.x**: `GET /session` (list sessions), `GET /session/status` (`busy`/`idle` per session), and `GET /session/{sessionID}/message` (message timeline, latest output, and pending approval/input prompts).
-- Write: send a JSON body with `Content-Type: application/json`:
-  ```json
-  {"parts":[{"type":"text","text":"<instruction>"}]}
-  ```
-  - **2.x**: `POST /api/session/{sessionID}/prompt` — a prompt sent to an idle session restarts its agent loop (initial task or resume instruction). Because this endpoint is synchronous and blocks until the turn finishes (or until a pending approval prompt is resolved), **dispatch it in a fully detached background process** with stdin/stdout/stderr redirected so neither the shell tool nor SIGHUP blocks or cuts off the turn — e.g.:
+- Write: build the JSON body safely (e.g. via `jq -n --arg text "$INSTRUCTION" '{parts:[{type:"text",text:$text}]}'`) and send with `Content-Type: application/json`:
+  - **2.x**: `POST /api/session/{sessionID}/prompt` — a prompt sent to an idle session restarts its agent loop (initial task or resume instruction). Because this endpoint is synchronous and blocks until the turn finishes (or until a pending approval prompt is resolved), **dispatch it in a detached background process** while logging the HTTP status and errors to a file (never discard errors to `/dev/null`, so `401` / `4xx` / `5xx` failures are detected on the next wake-up):
     ```bash
-    nohup curl -sS -X POST "http://127.0.0.1:4096/api/session/${SESSION_ID}/prompt" \
+    PAYLOAD=$(jq -n --arg text "$INSTRUCTION" '{parts:[{type:"text",text:$text}]}')
+    nohup curl -sS -o /tmp/opencode-prompt.out -w "%{http_code}\n" \
+      -X POST "http://127.0.0.1:4096/api/session/${SESSION_ID}/prompt" \
       -H "Content-Type: application/json" \
-      -d '{"parts":[{"type":"text","text":"<instruction>"}]}' >/dev/null 2>&1 &
+      --data-raw "$PAYLOAD" >> /tmp/opencode-prompt.status 2>> /tmp/opencode-prompt.err </dev/null &
     ```
-    Then immediately append to `supervisor-log.md` and end the wake-up turn.
-  - **1.x**: `POST /session/{sessionID}/prompt_async` (returns `204 No Content` immediately).
+    Then immediately log via `scripts/tj-loop-state.py tick` and end the wake-up turn. On the next wake-up, check `/tmp/opencode-prompt.status` / `.err` alongside the Read endpoints (a `401` means `Unreachable`; a `4xx`/`5xx` means delivery failed).
+  - **1.x**: `POST /session/{sessionID}/prompt_async` (returns `204 No Content` immediately; check the HTTP status directly).
 - Pending approval prompts (`Approved` not supported over HTTP): this adapter does not send runtime approval responses over HTTP; pre-configure any permissions meant to run autonomously in OpenCode's server/session settings. If the message timeline (`GET /api/session/{sessionID}/message` on 2.x or `GET /session/{sessionID}/message` on 1.x) shows a pending permission/approval prompt, do **not** send `/prompt` or `/prompt_async` — escalate immediately to `Needs judgment` and leave `opencode serve` running so the human can approve in the TUI client.
 - Authentication: if the server requires authentication, send the credentials it was started with on every request. A rejected request (`401`) means the session is `Unreachable` (apply the `Unreachable` common rule in `SKILL.md`).
 - Periodic wake-up: the supervisor's built-in scheduler or an external scheduler (e.g. UNIX cron); the supervisor is just an HTTP client. (OpenCode 2 also has an internal `/goal` and `/schedule`; neither is required on the watched session side.)
 
 ## Stopping and handoff
 
-(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
+(When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when `scripts/tj-loop-state.py tick` returns `"remove_wakeup": true`.)
 
 - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up only. **Do not** stop `opencode serve` or abort the session — the human needs the server running to attach with the TUI client and inspect or take over.
 - **Completion (`Done`)**: remove the periodic wake-up. Leave the watched session as is; stop `opencode serve` only if the supervisor started it exclusively for this run and is certain no human TUI may be attached.

@@ -11,9 +11,9 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
 - Terminal multiplexer: not required.
 - Sign-in: the `agy acp` process must run where the user's Antigravity sign-in is reachable — inside the user's desktop session. From a bare SSH shell, `session/new` fails with "Authentication required"; run `agy acp --login` once in that context first, or start the supervisor inside the desktop session.
 
-### B: an already-running interactive session
+### B: interactive TUI session in a terminal multiplexer
 
-- Watched session: an interactive `agy` session (worker or orchestrator) started by the human in a terminal pane (a multiplexer such as `tmux`, `Herdr`, or `Orca`).
+- Watched session: an interactive `agy` session (worker or orchestrator, started by the human or an agent) in a terminal pane (a multiplexer such as `tmux`, `Herdr`, or `Orca`).
 - Supervisor: any agent that can read the pane and send text to it.
 - Terminal multiplexer: required (e.g. `tmux`, `Herdr`, `Orca`) — the pane is the read/write channel. ACP cannot attach to an interactive session, and a session started by hand cannot be taken over by Arrangement A.
 
@@ -43,7 +43,7 @@ Status: Arrangement A verified in part on Antigravity CLI 1.5.12 (2026-11-19): `
 (When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Arrangement A (headless stdio)**:
-  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up and keep the `agy acp` child process alive (because a human cannot attach directly to a stdio ACP pipe). Report the `sessionId`, pending `session/request_permission` (if any), and latest `session/update` state so the human can decide and have the supervisor relay the response or cancel.
+  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up and keep the `agy acp` child process alive (because a human cannot attach directly to a stdio ACP pipe). Report the `sessionId`, pending `session/request_permission` (if any), and latest `session/update` state so the human can decide and have the supervisor relay the response or cancel. (When using a host process timer rather than an interactive agent supervisor, expose a control interface such as a local socket or stdin so the human can send the relay or cancel decision after the timer stops.)
   - **Completion (`Done`)**: remove the periodic wake-up, then `session/close` or end the `agy acp` process.
   - **Explicit abort / teardown**: remove the periodic wake-up first, send `session/cancel`, then `session/close` or end the `agy acp` process.
 - **Arrangement B (interactive pane)**:

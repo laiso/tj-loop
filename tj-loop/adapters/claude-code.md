@@ -43,7 +43,7 @@ Use when the watched session (a worker, or an orchestrator driving other workers
 (When one periodic wake-up watches multiple workers directly, follow `SKILL.md`'s shared wake-up rule: skip finished/handed-off workers and remove the shared wake-up only when all workers in `# meta` are terminal.)
 
 - **Arrangement A (native background worker)**:
-  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up via `CronDelete` only, leave the worker session intact, and report its session ID, session name, and `progress.md` state so the human can inspect or resume it interactively (e.g. via `claude --resume <id>` or `claude agents`).
+  - **Handoff (`Needs judgment` or `Unreachable`)**: remove the periodic wake-up via `CronDelete` only, leave the worker session intact, and report its session ID, session name, and `progress.md` state so the human can attach interactively (`claude attach <id>`) or inspect its output (`claude logs <id>`, `claude agents`). Use `claude --resume <id>` only if the worker process has already stopped.
   - **Completion (`Done`)** or **Explicit abort / teardown**: remove the periodic wake-up via `CronDelete` first, then stop the background worker with `claude stop <id>`.
 - **Arrangement B (interactive TUI pane)**:
   - **Handoff (`Needs judgment` or `Unreachable`)** or **Completion (`Done`)**: remove the periodic wake-up first and leave the interactive session running for the human.
